@@ -17,9 +17,11 @@ RUN sed '/^ultralytics/d' requirements.txt > cpu.txt \
 COPY --from=gateway /usr/local/bin/node /usr/local/bin/node
 COPY --from=gateway /gateway/node_modules ./backend/node_modules
 COPY --from=gateway /gateway/dist ./backend/dist
-COPY api.py retriever.py traffic_signs.py onnx_detector.py *.pdf ./
-COPY chroma_db_pdf_v4/chroma.sqlite3 ./chroma_db_pdf_v4/
-COPY yolov26-traffic-sign/best.onnx ./yolov26-traffic-sign/
+COPY api.py ./
+COPY ai_service/ ./ai_service/
+COPY data/laws/ ./data/laws/
+COPY data/chroma_db_pdf_v4/chroma.sqlite3 ./data/chroma_db_pdf_v4/
+COPY models/yolov26-traffic-sign/best.onnx ./models/yolov26-traffic-sign/
 USER 10001
 # Only NestJS is public. Exit if either child fails so Render can restart both.
 CMD ["bash", "-c", "uvicorn api:app --host 127.0.0.1 --port ${AI_PORT:-8000} & unset GROQ_API_KEY; node backend/dist/main.js & wait -n"]

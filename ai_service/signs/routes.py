@@ -15,8 +15,9 @@ from fastapi.concurrency import run_in_threadpool
 from PIL import Image, ImageOps
 from PIL.Image import open as open_image
 
+from ..paths import MODEL_DIR
+
 router = APIRouter()
-MODEL_DIR = Path(__file__).resolve().parent / "yolov26-traffic-sign"
 MAX_BYTES = 5 * 1024 * 1024
 MAX_PIXELS = 16_000_000
 FORMATS = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
@@ -88,7 +89,7 @@ SIGN_NAMES = {
 @lru_cache(maxsize=1)
 def load_model():
     if os.getenv("SIGN_RUNTIME") == "onnx":
-        from onnx_detector import SignDetector
+        from .onnx_detector import SignDetector
         return SignDetector(MODEL_DIR / "best.onnx")
 
     os.environ["YOLO_AUTOINSTALL"] = "False"

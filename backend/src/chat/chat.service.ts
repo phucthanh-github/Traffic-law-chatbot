@@ -9,7 +9,7 @@ import { lastValueFrom } from 'rxjs';
 import { Readable } from 'stream';
 
 @Injectable()
-export class AppService {
+export class ChatService {
   private readonly chatUrl = `http://127.0.0.1:${process.env.AI_PORT || 8000}/chat`;
 
   constructor(private readonly httpService: HttpService) {}

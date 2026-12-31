@@ -1,20 +1,20 @@
 import { Test } from '@nestjs/testing';
 import { HttpService } from '@nestjs/axios';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { AppService } from './app.service';
+import { ChatService } from './chat.service';
 
 describe('Traffic sign gateway', () => {
   const post = jest.fn();
-  let service: AppService;
+  let service: ChatService;
 
   beforeEach(async () => {
     const module = await Test.createTestingModule({
       providers: [
-        AppService,
+        ChatService,
         { provide: HttpService, useValue: { axiosRef: { post } } },
       ],
     }).compile();
-    service = module.get(AppService);
+    service = module.get(ChatService);
   });
 
   it('forwards the original image bytes and MIME type', async () => {

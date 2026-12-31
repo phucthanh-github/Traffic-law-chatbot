@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
 from api import app
-from traffic_signs import MAX_BYTES, SIGN_NAMES, load_model
+from ai_service.signs.routes import MAX_BYTES, SIGN_NAMES, load_model
 
 
 def sign_image(centers=(), fmt="JPEG"):
@@ -32,10 +32,10 @@ class TrafficSignTests(unittest.TestCase):
         self.assertEqual(self.upload(b"bad", "text/plain").status_code, 415)
         self.assertEqual(self.upload(sign_image(), "image/png").status_code, 400)
         self.assertEqual(self.upload(bytes(MAX_BYTES + 1)).status_code, 413)
-        with patch("traffic_signs.MAX_PIXELS", 100):
+        with patch("ai_service.signs.routes.MAX_PIXELS", 100):
             self.assertEqual(self.upload(sign_image()).status_code, 413)
 
-    @patch("traffic_signs.load_model", side_effect=FileNotFoundError)
+    @patch("ai_service.signs.routes.load_model", side_effect=FileNotFoundError)
     def test_missing_weights(self, _model):
         with self.assertLogs(level="ERROR"):
             self.assertEqual(self.upload(sign_image()).status_code, 503)

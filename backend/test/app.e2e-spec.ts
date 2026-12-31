@@ -3,7 +3,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { Readable } from 'node:stream';
 import { AppModule } from '../src/app.module';
-import { AppService } from '../src/app.service';
+import { ChatService } from '../src/chat/chat.service';
 
 describe('Chat gateway', () => {
   let app: INestApplication;
@@ -12,7 +12,7 @@ describe('Chat gateway', () => {
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(AppService)
+      .overrideProvider(ChatService)
       .useValue({ recognizeSigns, getChatStream })
       .compile();
     app = module.createNestApplication();

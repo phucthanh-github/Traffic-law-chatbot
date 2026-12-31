@@ -3,88 +3,14 @@
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowUp, Check, CircleHelp, Copy, ImagePlus, Moon, Plus, ShieldCheck,
+  ArrowUp, CircleHelp, ImagePlus, Moon, Plus, ShieldCheck,
   Square, Sun, X,
 } from "lucide-react";
-import { Suggestions } from "./suggestions";
-import { chatUrl } from "./api-url";
-import { describeSigns, IMAGE_TYPES, recognizeSigns, SignImage, type Detection } from "./traffic-signs";
-
-type Message = {
-  role: "user" | "assistant";
-  content: string;
-  photo?: File;
-  signs?: Detection[];
-  error?: boolean;
-};
-
-async function streamChat(question: string, messages: Message[], signal: AbortSignal, append: (text: string) => void) {
-  const chatHistory = messages
-    .filter((msg) => !msg.error && msg.content.trim())
-    .map(({ role, content }) => ({ role, content }));
-  const response = await fetch(chatUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, chatHistory }),
-    signal,
-  });
-  if (!response.ok || !response.body) throw new Error("Không nhận được phản hồi từ máy chủ.");
-
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) throw new Error("Kết nối bị gián đoạn. Hãy gửi lại câu hỏi.");
-      buffer += value;
-      const frames = buffer.split(/\r?\n\r?\n/);
-      buffer = frames.pop() ?? "";
-      for (const frame of frames) {
-        if (!frame.startsWith("data:")) continue;
-        const data = JSON.parse(frame.slice(5));
-        if (data.type === "token") append(data.content);
-        if (data.type === "done") return;
-        if (data.type === "error") throw new Error(data.content);
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-// Keep model output as React text, including while Markdown is still streaming.
-function Answer({ text }: { text: string }) {
-  return (
-    <div className="answer">
-      {text.split("\n").map((line, index) => {
-        const heading = /^#{1,6}\s+/.test(line);
-        const content = line.replace(/^#{1,6}\s+/, "").replace(/^[-*]\s+/, "• ");
-        const parts = content.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
-          i % 2 ? <strong key={i}>{part.slice(2, -2)}</strong> : part
-        );
-        return heading ? <h3 key={index}>{parts}</h3> : <p key={index}>{parts}</p>;
-      })}
-    </div>
-  );
-}
-
-function CopyAnswer({ text }: { text: string }) {
-  const [status, setStatus] = useState("");
-  return (
-    <button className="copy" onClick={async () => {
-      try {
-        await navigator.clipboard.writeText(text);
-        setStatus("Đã sao chép");
-      } catch {
-        setStatus("Không thể sao chép");
-      }
-      setTimeout(() => setStatus(""), 2200);
-    }}>
-      {status === "Đã sao chép" ? <Check size={14} /> : <Copy size={14} />}
-      {status || "Sao chép"}
-    </button>
-  );
-}
+import { Answer, CopyAnswer } from "./components/answer";
+import { SignImage } from "./components/sign-image";
+import { Suggestions } from "./components/suggestions";
+import { streamChat, type Message } from "./lib/chat";
+import { describeSigns, IMAGE_TYPES, recognizeSigns, type Detection } from "./lib/traffic-signs";
 
 export default function Home() {
   const [input, setInput] = useState("");

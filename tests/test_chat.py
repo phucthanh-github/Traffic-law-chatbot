@@ -9,7 +9,7 @@ import groq
 from fastapi.testclient import TestClient
 
 from api import app
-from retriever import retrieve
+from ai_service.chat.retriever import retrieve
 
 
 def chat_events(history=None):
@@ -21,8 +21,8 @@ def chat_events(history=None):
 
 @patch.dict(os.environ, {"GROQ_API_KEY": "test-only"})
 class ChatTests(unittest.TestCase):
-    @patch("api.groq.Groq")
-    @patch("retriever.retrieve", return_value=["[Nguồn: Luật mẫu]"])
+    @patch("ai_service.chat.routes.groq.Groq")
+    @patch("ai_service.chat.retriever.retrieve", return_value=["[Nguồn: Luật mẫu]"])
     def test_rewrite_and_stream(self, search, groq_client):
         create = groq_client.return_value.__enter__.return_value.chat.completions.create
         rewrite = SimpleNamespace(message=SimpleNamespace(content="Cấm đi ngược chiều"), finish_reason="stop")
@@ -45,14 +45,14 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(stream_call.kwargs["messages"][1], history[0])
 
     @patch.dict(os.environ, {"GROQ_API_KEY": "", "HF_TOKEN": "unused"})
-    @patch("api.groq.Groq")
+    @patch("ai_service.chat.routes.groq.Groq")
     def test_missing_key(self, groq_client):
         error, = chat_events()
         self.assertEqual(error["type"], "error")
         self.assertIn("GROQ_API_KEY", error["content"])
         groq_client.assert_not_called()
 
-    @patch("api.groq.Groq", side_effect=groq.GroqError("private diagnostic"))
+    @patch("ai_service.chat.routes.groq.Groq", side_effect=groq.GroqError("private diagnostic"))
     def test_error_does_not_expose_provider_details(self, _client):
         error, = chat_events()
         self.assertEqual(error["type"], "error")

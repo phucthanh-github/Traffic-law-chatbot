@@ -13,6 +13,9 @@ RUN apt-get update && apt-get install -y \
 COPY ./requirements.txt /code/requirements.txt
 RUN pip install --no-cache-dir --upgrade -r /code/requirements.txt
 
-COPY . .
+COPY api.py ./
+COPY ai_service/ ./ai_service/
+COPY data/ ./data/
+COPY models/yolov26-traffic-sign/ ./models/yolov26-traffic-sign/
 
 CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "7860"]

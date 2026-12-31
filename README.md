@@ -92,17 +92,39 @@ Nhấn **Ctrl+C** trong từng cửa sổ để dừng. Những lần sau, chỉ
 | Cổng 8000 đang được sử dụng | Trước khi khởi động, đặt `$env:AI_PORT = "18000"` trong cả cửa sổ 1 và 2 trên PowerShell. Trên macOS/Linux, dùng `export AI_PORT=18000` trong cả hai cửa sổ. |
 | Cổng 4000 đang được sử dụng | Đặt `PORT` của NestJS thành `4001` trong cửa sổ 2. Tạo `frontend/.env.local` với dòng `NEXT_PUBLIC_API_URL=http://localhost:4001`, rồi khởi động lại NestJS và Next.js. |
 | API trả về `ok` nhưng chat báo thiếu khóa | Kiểm tra tên tệp `.env`, biến `GROQ_API_KEY` và kết nối Internet. Kiểm tra trạng thái API chỉ xác nhận NestJS kết nối được với FastAPI. |
-| Gửi ảnh lần đầu chậm hoặc báo lỗi | Mô hình được nạp khi nhận ảnh đầu tiên. Kiểm tra định dạng, kích thước ảnh và tệp `yolov26-traffic-sign/yolov26-traffic-sign` trong bản tải về. |
+| Gửi ảnh lần đầu chậm hoặc báo lỗi | Mô hình được nạp khi nhận ảnh đầu tiên. Kiểm tra định dạng, kích thước ảnh và tệp `models/yolov26-traffic-sign/yolov26-traffic-sign` trong bản tải về. |
 
 ## Tài liệu cho người phát triển
+
+### Cấu trúc dự án
+
+```text
+Traffic-law-chatbot/
+├── frontend/app/           Giao diện Next.js
+│   ├── components/         Gợi ý, câu trả lời và ảnh có khung nhận diện
+│   └── lib/                Gọi API, đọc luồng chat và xử lý kết quả nhận diện
+├── backend/src/chat/       NestJS chuyển tiếp yêu cầu đến FastAPI
+├── ai_service/             Mã Python, đường dẫn tài nguyên đặt tại paths.py
+│   ├── chat/               Hỏi đáp qua Groq và tra cứu luật bằng TF-IDF
+│   └── signs/              Nhận diện biển báo bằng PyTorch hoặc ONNX
+├── data/
+│   ├── laws/               Ba văn bản luật dạng PDF
+│   └── chroma_db_pdf_v4/   Bản dữ liệu tra cứu có sẵn
+├── models/                 Trọng số nhận diện biển báo
+├── tests/                  Kiểm thử dịch vụ Python
+├── api.py                  Khởi động FastAPI khi chạy trên máy
+└── app.py                  Khởi động FastAPI với PORT mặc định 7860
+```
+
+Kiểm thử NestJS nằm cạnh mã dịch vụ và trong `backend/test/`. Hai tệp `Dockerfile` và `Dockerfile.render` dùng thư mục gốc làm ngữ cảnh build.
 
 <details>
 <summary>Kiến trúc, dữ liệu và giới hạn nhận diện</summary>
 
 - **Hỏi đáp** đi từ Next.js qua NestJS đến FastAPI bằng `POST /chat`. [GPT-OSS 120B trên Groq](https://console.groq.com/docs/model/openai/gpt-oss-120b) viết lại câu hỏi để tra cứu và trả lời theo luồng SSE.
-- **Tra cứu** dùng TF-IDF trên văn bản đọc từ `chroma_db_pdf_v4/chroma.sqlite3` ở chế độ chỉ đọc. Nếu không lấy được văn bản, hệ thống tách nội dung từ ba tệp PDF trong thư mục gốc. Chỉ mục nằm trong RAM. Mỗi truy vấn chọn tối đa bốn đoạn khớp và bổ sung đoạn liền trước cùng điều nếu có.
+- **Tra cứu** dùng TF-IDF trên văn bản đọc từ `data/chroma_db_pdf_v4/chroma.sqlite3` ở chế độ chỉ đọc. Nếu không lấy được văn bản, hệ thống tách nội dung từ ba tệp PDF trong `data/laws/`. Chỉ mục nằm trong RAM. Mỗi truy vấn chọn tối đa bốn đoạn khớp và bổ sung đoạn liền trước cùng điều nếu có.
 - **Nhận diện** nhận dữ liệu nhị phân của một ảnh qua `POST /chat/signs` với `Content-Type` tương ứng. Mỗi phần tử `detections` có `label`, `name` (có thể là `null`), `confidence` và `box` chuẩn hóa theo thứ tự trái, trên, phải, dưới. Mảng rỗng nghĩa là không có kết quả đạt ngưỡng 0,50.
-- **Mô hình** YOLO26 có 56 nhãn. Chế độ PyTorch ưu tiên `yolov26-traffic-sign/best.pt` từ nguồn tin cậy, sau đó tìm tệp TAR không đuôi cùng tên thư mục.
+- **Mô hình** YOLO26 có 56 nhãn. Chế độ PyTorch ưu tiên `models/yolov26-traffic-sign/best.pt` từ nguồn tin cậy, sau đó tìm tệp TAR không đuôi cùng tên thư mục.
 - **Nhãn** thuộc bộ dữ liệu. Mô tả tham khảo [QCVN 41:2024/BGTVT, phụ lục B–F](https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/11/51-bgtvt-kem.pdf). Nhóm `R-4xx` được diễn giải theo nhóm `I.4xx`, riêng `R-434` giữ tên chung. `P-245a` chưa được xác minh và khác `W-245a`.
 
 </details>
@@ -113,7 +135,7 @@ Nhấn **Ctrl+C** trong từng cửa sổ để dừng. Những lần sau, chỉ
 Từ thư mục gốc, chạy kiểm thử Python bằng môi trường ảo đã tạo. Thay `.\venv\Scripts\python.exe` bằng `./venv/bin/python` trên macOS hoặc Linux. Kiểm thử chat giả lập Groq, còn kiểm thử ảnh dùng mô hình thật.
 
 ```powershell
-.\venv\Scripts\python.exe -m unittest -v test_chat test_traffic_signs
+.\venv\Scripts\python.exe -m unittest discover -s tests -v
 npm --prefix backend test -- --runInBand
 npm --prefix backend run test:e2e -- --runInBand
 npm --prefix frontend run lint
@@ -122,6 +144,6 @@ npm --prefix frontend run build
 
 - **Vercel** dựng ứng dụng Next.js từ `frontend/`. Đặt `NEXT_PUBLIC_API_URL` bằng địa chỉ HTTPS của dịch vụ Render, bỏ phần `/chat`. Dựng lại frontend khi đổi địa chỉ.
 - **Render** dùng `Dockerfile.render` ở thư mục gốc cho một dịch vụ web chạy NestJS và FastAPI. Đặt `GROQ_API_KEY` trong môi trường máy chủ và `FRONTEND_ORIGIN` bằng địa chỉ HTTPS của frontend, bỏ dấu `/` cuối. NestJS lắng nghe trên `PORT` và gọi FastAPI nội bộ. Đường dẫn kiểm tra trạng thái là `/chat/health`.
-- **ONNX** chạy trên CPU với `SIGN_RUNTIME=onnx` và `onnxruntime==1.23.2`. Khi thay trọng số, xuất lại `yolov26-traffic-sign/best.onnx` bằng Ultralytics với `format=onnx imgsz=1024 dynamic=True opset=17 simplify=False` rồi chạy lại kiểm thử ảnh.
+- **ONNX** chạy trên CPU với `SIGN_RUNTIME=onnx` và `onnxruntime==1.23.2`. Khi thay trọng số, xuất lại `models/yolov26-traffic-sign/best.onnx` bằng Ultralytics với `format=onnx imgsz=1024 dynamic=True opset=17 simplify=False` rồi chạy lại kiểm thử ảnh.
 
 </details>

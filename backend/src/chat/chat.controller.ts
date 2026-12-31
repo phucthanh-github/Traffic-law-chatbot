@@ -8,16 +8,16 @@ import {
   Res,
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
-import { AppService } from './app.service';
+import { ChatService } from './chat.service';
 import * as express from 'express';
 
 @Controller('chat')
-export class AppController {
-  constructor(private readonly appService: AppService) {}
+export class ChatController {
+  constructor(private readonly chatService: ChatService) {}
 
   @Get('health')
   health() {
-    return this.appService.health();
+    return this.chatService.health();
   }
 
   @Post('signs')
@@ -31,7 +31,7 @@ export class AppController {
         'Vui lòng gửi ảnh JPEG, PNG hoặc WebP.',
       );
     }
-    return this.appService.recognizeSigns(image, type);
+    return this.chatService.recognizeSigns(image, type);
   }
 
   @Post()
@@ -45,7 +45,7 @@ export class AppController {
     res.setHeader('Connection', 'keep-alive');
 
     try {
-      const stream = await this.appService.getChatStream(
+      const stream = await this.chatService.getChatStream(
         question,
         chatHistory || [],
       );

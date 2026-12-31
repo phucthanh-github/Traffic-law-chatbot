@@ -4,20 +4,18 @@ import re
 import sqlite3
 from contextlib import closing
 from functools import lru_cache
-from pathlib import Path
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 
-ROOT = Path(__file__).resolve().parent
+from ..paths import LAW_DIR, SNAPSHOT
 
 
 def load_documents() -> list[str]:
     # Read only the original text from the project's Chroma snapshot. Opening it
     # via a vector client can migrate the store and initialize an embedding model.
-    snapshot = ROOT / "chroma_db_pdf_v4" / "chroma.sqlite3"
-    if snapshot.is_file():
+    if SNAPSHOT.is_file():
         try:
-            with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)) as db:
+            with closing(sqlite3.connect(SNAPSHOT.as_uri() + "?mode=ro", uri=True)) as db:
                 rows = db.execute(
                     "SELECT string_value FROM embedding_metadata "
                     "WHERE key = 'chroma:document' ORDER BY id"
@@ -43,7 +41,7 @@ def parse_pdfs() -> list[str]:
 
     docs = []
     for pdf_info in pdf_files:
-        filepath = ROOT / pdf_info["file"]
+        filepath = LAW_DIR / pdf_info["file"]
         doc_name = pdf_info["name"]
 
         if not filepath.is_file():
