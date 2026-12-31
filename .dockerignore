@@ -5,4 +5,4 @@ venv
 frontend
 backend/node_modules
 backend/dist
-chroma_db_pdf_v4/*/
+chroma_db_pdf_v4/*/*.bin
