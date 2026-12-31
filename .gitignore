@@ -18,5 +18,8 @@ yarn-error.log
 .vscode/
 .idea/
 
+# Local agent instructions
+/AGENTS.md
+
 # Database
 chroma_db_pdf/
