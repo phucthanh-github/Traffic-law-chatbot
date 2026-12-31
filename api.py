@@ -1,3 +1,5 @@
+import json
+import logging
 import os
 import sys
 
@@ -7,26 +9,43 @@ if sys.stderr.encoding != 'utf-8':
     sys.stderr.reconfigure(encoding='utf-8')
 
 from dotenv import load_dotenv
-load_dotenv(dotenv_path=r"d:\SEFT-RAG\.env")
+load_dotenv()
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from pydantic import BaseModel
-from retriever import retriever, reranker
-from huggingface_hub import InferenceClient
+from traffic_signs import router as signs_router
+import groq
 from fastapi.responses import StreamingResponse
-import asyncio
-import json
 import uvicorn
 
 app = FastAPI()
+app.include_router(signs_router)
+
+
+@app.get("/chat/health")
+def health():
+    return {"status": "ok"}
+
 
 class ChatRequest(BaseModel):
     question: str
     chat_history: list = []
 
-client = InferenceClient(api_key=os.getenv("HF_TOKEN"))
 
-def condense_question(question: str, chat_history: list) -> str:
+MODEL = "openai/gpt-oss-120b"
+
+
+def groq_error_message(error: groq.GroqError) -> str:
+    if isinstance(error, groq.AuthenticationError):
+        return "Khóa Groq không hợp lệ. Vui lòng kiểm tra GROQ_API_KEY."
+    if isinstance(error, groq.RateLimitError):
+        return "Đã đạt giới hạn yêu cầu của Groq. Vui lòng thử lại sau."
+    if isinstance(error, groq.APIConnectionError):
+        return "Không kết nối được với Groq. Vui lòng thử lại."
+    return "Groq chưa thể trả lời câu hỏi này. Vui lòng thử lại."
+
+
+def condense_question(client: groq.Groq, question: str, chat_history: list) -> str:
     try:
         history_str = "Không có lịch sử trò chuyện trước đó."
         if chat_history:
@@ -60,90 +79,63 @@ Câu hỏi mới của người dùng: {question}
 
 Câu hỏi độc lập đã chuẩn hóa:"""
 
-        response = client.chat_completion(
-            model="meta-llama/Llama-3.3-70B-Instruct",
+        response = client.chat.completions.create(
+            model=MODEL,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_content}
             ],
-            max_tokens=150,
+            max_completion_tokens=512,
+            reasoning_effort="low",
+            include_reasoning=False,
             temperature=0.1,
         )
-        condensed = response.choices[0].message.content.strip()
-        print(f"\n[Condense & Translate Query] Original: '{question}' -> Standalone: '{condensed}'")
-        return condensed if condensed else question
-    except Exception as e:
-        print(f"Lỗi condense_question: {e}")
-        return question
+        choice = response.choices[0]
+        if choice.finish_reason == "stop" and choice.message.content:
+            return choice.message.content.strip() or question
+    except (groq.AuthenticationError, groq.RateLimitError, groq.PermissionDeniedError):
+        raise
+    except groq.APIError:
+        # A failed rewrite can still be answered using the original query.
+        pass
+    return question
+
+
+def event(kind, content=None):
+    data = {"type": kind}
+    if content is not None:
+        data["content"] = content
+    return f"data: {json.dumps(data)}\n\n"
+
 
 @app.post("/chat")
 async def chat(request: ChatRequest):
-    async def event_generator():
+    # Run blocking retrieval and streaming in FastAPI's thread pool.
+    def event_generator():
+        api_key = os.getenv("GROQ_API_KEY", "").strip()
+        if not api_key:
+            yield event("error", "Chưa cấu hình GROQ_API_KEY trong tệp .env của máy chủ.")
+            return
         try:
+            from retriever import retrieve
+
             question = request.question
-            chat_history = request.chat_history or []
-            
-            # Viết lại câu hỏi nếu có lịch sử chat để tăng hiệu quả RAG
-            search_query = condense_question(question, chat_history)
-            
-            # 1. Thực hiện retrieve từ Chroma (CPU/GPU)
-            print(f"\n--- RETRIEVE (LOCAL) for: '{search_query}' ---")
-            raw_docs = retriever.invoke(search_query)
-            print(f"Da tim thay {len(raw_docs)} tai lieu tho.")
-            
-            # 2. Thực hiện Rerank bằng BAAI/bge-reranker-base
-            if raw_docs:
-                if reranker is not None:
-                    print("--- RERANKING WITH CROSS-ENCODER ---")
-                    pairs = [[search_query, doc.page_content] for doc in raw_docs]
-                    scores = reranker.predict(pairs)
-                    doc_scores = sorted(zip(raw_docs, scores), key=lambda x: x[1], reverse=True)
-                    for doc, score in doc_scores:
-                        doc.metadata["rerank_score"] = float(score)
-                    top_docs = [doc for doc, score in doc_scores[:2]]
-                    
-                    # In ra console (chỉ sử dụng ASCII để tránh lỗi cp1252 trên Windows)
-                    for idx, (doc, score) in enumerate(doc_scores[:2]):
-                        title = doc.metadata.get("article_title", "")
-                        name = doc.metadata.get("article_name", "")
-                        print(f"Top {idx+1}: {title} {name} | Rerank Score: {score:.4f}")
-                else:
-                    print("--- BYPASSING RERANKER (LOW RAM MODE) ---")
-                    top_docs = raw_docs[:2]
-                    for idx, doc in enumerate(top_docs):
-                        title = doc.metadata.get("article_title", "")
-                        name = doc.metadata.get("article_name", "")
-                        print(f"Top {idx+1}: {title} {name} (No Rerank Score)")
-            else:
-                print("Khong tim thay tai lieu tho nao.")
-                top_docs = []
-                
-            print("--- GENERATING ANSWER ---")
-            
-            # 3. Xây dựng prompt kèm ngữ cảnh và lịch sử cuộc trò chuyện
-            context_parts = []
-            for doc in top_docs:
-                meta = doc.metadata
-                source_info = ""
-                if "source_document" in meta:
-                    source_info += f"[{meta['source_document']}"
-                    if "chapter" in meta:
-                        source_info += f", {meta['chapter']}"
-                    if "article_title" in meta:
-                        source_info += f", {meta['article_title']}"
-                    if "article_name" in meta:
-                        source_info += f" ({meta['article_name']})"
-                    source_info += "]"
-                else:
-                    source_info += "[Tài liệu tham khảo]"
-                
-                score_val = meta.get("rerank_score")
-                score_info = f" | Rerank Score: {score_val:.4f}" if score_val is not None else ""
-                context_parts.append(f"Nguồn: {source_info}{score_info}\nNội dung: {doc.page_content}")
-            
-            context_str = "\n\n".join(context_parts)
-            
-            system_prompt = f"""Bạn là trợ lý AI chuyên nghiệp về Luật Giao thông đường bộ Việt Nam. 
+            chat_history = request.chat_history[-4:]
+            with groq.Groq(api_key=api_key, timeout=45, max_retries=1) as client:
+                query = condense_question(client, question, chat_history)
+                context_str = "\n\n".join(retrieve(query))
+                yield from stream_answer(client, question, chat_history, context_str)
+        except groq.GroqError as error:
+            yield event("error", groq_error_message(error))
+        except Exception as error:
+            logging.error("Chat processing failed (%s)", type(error).__name__)
+            yield event("error", "Không thể tra cứu tài liệu hoặc tạo câu trả lời. Vui lòng thử lại.")
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+def stream_answer(client: groq.Groq, question: str, chat_history: list, context_str: str):
+    system_prompt = f"""Bạn là trợ lý AI chuyên nghiệp về Luật Giao thông đường bộ Việt Nam.
 Nhiệm vụ của bạn là trả lời câu hỏi của người dùng một cách chính xác, rõ ràng và mạch lạc dựa trên ngữ cảnh được cung cấp bên dưới.
 
 Yêu cầu khi trả lời:
@@ -155,36 +147,36 @@ Yêu cầu khi trả lời:
 Ngữ cảnh tài liệu:
 {context_str}"""
 
-            messages = [{"role": "system", "content": system_prompt}]
-            
-            # Thêm tối đa 4 tin nhắn gần nhất từ lịch sử chat để tránh tràn token
-            for msg in chat_history[-4:]:
-                messages.append({"role": msg["role"], "content": msg["content"]})
-                
-            messages.append({"role": "user", "content": question})
-            
-            # 4. Stream trực tiếp từng token từ Llama 70B của Hugging Face
-            for message in client.chat_completion(
-                model="meta-llama/Llama-3.3-70B-Instruct",
-                messages=messages,
-                max_tokens=1024,
-                stream=True,
-            ):
-                token = message.choices[0].delta.content
-                if token:
-                    yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
-            
-            # Báo hiệu kết thúc
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
-            
-        except Exception as e:
-            error_info = {
-                "type": "error",
-                "content": str(e)
-            }
-            yield f"data: {json.dumps(error_info)}\n\n"
-            
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    messages = [{"role": "system", "content": system_prompt}]
+    for msg in chat_history:
+        if msg["role"] in ("user", "assistant"):
+            messages.append({"role": msg["role"], "content": msg["content"]})
+    messages.append({"role": "user", "content": question})
+
+    with client.chat.completions.create(
+        model=MODEL,
+        messages=messages,
+        max_completion_tokens=3072,
+        reasoning_effort="low",
+        include_reasoning=False,
+        stream=True,
+    ) as stream:
+        received = False
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            choice = chunk.choices[0]
+            if choice.delta.content:
+                received = True
+                yield event("token", choice.delta.content)
+            if choice.finish_reason == "length":
+                yield event("error", "Câu trả lời vượt giới hạn. Vui lòng hỏi cụ thể hơn.")
+                return
+    if received:
+        yield event("done")
+    else:
+        yield event("error", "Groq chưa trả về nội dung. Vui lòng thử lại.")
+
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("AI_PORT", "8000")))

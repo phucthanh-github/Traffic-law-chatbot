@@ -1,13 +1,10 @@
-import { NestFactory } from '@nestjs/core'; // <--- Dòng này để import NestFactory
-import { AppModule } from './app.module';   // <--- Dòng này để import AppModule
+import { NestFactory } from '@nestjs/core';
+import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  
-  // Bật CORS để Frontend (Next.js) có thể gọi API này
-  app.enableCors(); 
-  
-  // Chạy server ở cổng 4000
-  await app.listen(4000);
+  const origins = process.env.FRONTEND_ORIGIN?.split(',').map((s) => s.trim());
+  app.enableCors({ origin: origins || true });
+  await app.listen(Number(process.env.PORT || 4000), '0.0.0.0');
 }
 bootstrap();

@@ -1,34 +1,20 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import "@fontsource/be-vietnam-pro/400.css";
+import "@fontsource/be-vietnam-pro/500.css";
+import "@fontsource/be-vietnam-pro/600.css";
+import "@fontsource/be-vietnam-pro/700.css";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
-
 export const metadata: Metadata = {
-  title: "Trợ Lý Luật Giao Thông Việt Nam - Self-RAG AI Agent",
-  description: "Hệ thống AI Agent tự động tra cứu, đánh giá và giải đáp Luật Giao thông đường bộ Việt Nam nhanh chóng, chính xác.",
+  title: "Navi AI · Trợ lý luật giao thông Việt Nam",
+  description: "Tra cứu luật giao thông đường bộ Việt Nam và nhận diện biển báo từ ảnh cùng Navi.",
+  icons: { icon: "/road.svg" },
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
-        {children}
-      </body>
+    <html lang="vi">
+      <body>{children}</body>
     </html>
   );
 }

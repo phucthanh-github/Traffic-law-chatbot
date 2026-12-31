@@ -1,257 +1,317 @@
 "use client";
-import { useState, useRef, useEffect } from "react";
 
-const QUICK_PROMPTS = [
-  { text: "Mức phạt vượt đèn đỏ đối với xe máy?", icon: "🏍️" },
-  { text: "Bằng lái xe hạng B2 được lái những loại xe nào?", icon: "🚗" },
-  { text: "Các hành vi bị nghiêm cấm trong hoạt động đường bộ?", icon: "🚫" },
-  { text: "Quy định về hành lang an toàn đường bộ như thế nào?", icon: "🛣️" },
-];
+import Image from "next/image";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowUp, Check, CircleHelp, Copy, ImagePlus, Moon, Plus, ShieldCheck,
+  Square, Sun, X,
+} from "lucide-react";
+import { Suggestions } from "./suggestions";
+import { chatUrl } from "./api-url";
+import { describeSigns, IMAGE_TYPES, recognizeSigns, SignImage, type Detection } from "./traffic-signs";
+
+type Message = {
+  role: "user" | "assistant";
+  content: string;
+  photo?: File;
+  signs?: Detection[];
+  error?: boolean;
+};
+
+async function streamChat(question: string, messages: Message[], signal: AbortSignal, append: (text: string) => void) {
+  const chatHistory = messages
+    .filter((msg) => !msg.error && msg.content.trim())
+    .map(({ role, content }) => ({ role, content }));
+  const response = await fetch(chatUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, chatHistory }),
+    signal,
+  });
+  if (!response.ok || !response.body) throw new Error("Không nhận được phản hồi từ máy chủ.");
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("Kết nối bị gián đoạn. Hãy gửi lại câu hỏi.");
+      buffer += value;
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? "";
+      for (const frame of frames) {
+        if (!frame.startsWith("data:")) continue;
+        const data = JSON.parse(frame.slice(5));
+        if (data.type === "token") append(data.content);
+        if (data.type === "done") return;
+        if (data.type === "error") throw new Error(data.content);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+// Keep model output as React text, including while Markdown is still streaming.
+function Answer({ text }: { text: string }) {
+  return (
+    <div className="answer">
+      {text.split("\n").map((line, index) => {
+        const heading = /^#{1,6}\s+/.test(line);
+        const content = line.replace(/^#{1,6}\s+/, "").replace(/^[-*]\s+/, "• ");
+        const parts = content.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
+          i % 2 ? <strong key={i}>{part.slice(2, -2)}</strong> : part
+        );
+        return heading ? <h3 key={index}>{parts}</h3> : <p key={index}>{parts}</p>;
+      })}
+    </div>
+  );
+}
+
+function CopyAnswer({ text }: { text: string }) {
+  const [status, setStatus] = useState("");
+  return (
+    <button className="copy" onClick={async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        setStatus("Đã sao chép");
+      } catch {
+        setStatus("Không thể sao chép");
+      }
+      setTimeout(() => setStatus(""), 2200);
+    }}>
+      {status === "Đã sao chép" ? <Check size={14} /> : <Copy size={14} />}
+      {status || "Sao chép"}
+    </button>
+  );
+}
 
 export default function Home() {
   const [input, setInput] = useState("");
-  const [messages, setMessages] = useState<any[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [photo, setPhoto] = useState<File>();
+  const [photoError, setPhotoError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [dark, setDark] = useState(false);
+  const [dialog, setDialog] = useState<"reset" | "help">("help");
+  const modal = useRef<HTMLDialogElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const question = useRef<HTMLTextAreaElement>(null);
+  const thread = useRef<HTMLDivElement>(null);
+  const autoScroll = useRef(true);
+  const request = useRef<AbortController | null>(null);
+  const started = messages.length > 0;
 
-  
-  const chatEndRef = useRef<HTMLDivElement>(null);
-
-  // Tự động cuộn xuống khi có tin nhắn mới
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading]);
+    const element = thread.current;
+    if (element && autoScroll.current) element.scrollTop = element.scrollHeight;
+  }, [messages, loading, photo]);
 
-  const sendMessage = async (textToSend?: string) => {
-    const text = textToSend !== undefined ? textToSend : input;
-    if (!text.trim()) return;
+  useEffect(() => () => request.current?.abort(), []);
 
-    // Lấy lịch sử trò chuyện từ mảng messages hiện tại trước khi thêm câu hỏi mới
-    const chatHistory = messages
-      .filter((msg) => msg.content.trim() !== "")
-      .map((msg) => ({
-        role: msg.role === "user" ? "user" : "assistant",
-        content: msg.content
-      }));
-
-    const userMsg = { role: "user", content: text };
-    const botMsgPlaceholder = { 
-      role: "bot", 
-      content: ""
-    };
-    
-    // Thêm đồng thời user message và bot message placeholder vào danh sách
-    setMessages((prev) => [...prev, userMsg, botMsgPlaceholder]);
-    
-    if (textToSend === undefined) {
-      setInput("");
+  function selectPhoto(file?: File) {
+    setPhotoError("");
+    setPhoto(undefined);
+    if (!file) return;
+    if (!IMAGE_TYPES.includes(file.type)) {
+      setPhotoError("Vui lòng chọn ảnh JPEG, PNG hoặc WebP.");
+    } else if (!file.size || file.size > 5 * 1024 * 1024) {
+      setPhotoError("Ảnh phải có dữ liệu và không vượt quá 5 MB.");
+    } else {
+      setPhoto(file);
     }
+  }
+
+  function reset() {
+    request.current?.abort();
+    request.current = null;
+    setMessages([]);
+    setLoading(false);
+    setInput("");
+    selectPhoto();
+    modal.current?.close();
+    question.current?.focus();
+  }
+
+  function showDialog(kind: "help" | "reset") {
+    setDialog(kind);
+    modal.current?.showModal();
+  }
+
+  async function sendMessage(suggestion?: string) {
+    const text = photo ? "Đây là biển báo gì?" : (suggestion ?? input).trim();
+    if (!text || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    autoScroll.current = true;
+    setMessages([...messages, { role: "user", content: text, photo }, { role: "assistant", content: "" }]);
+    if (!photo && !suggestion) setInput("");
+    selectPhoto();
     setLoading(true);
 
-    try {
-      // Gọi sang NestJS Backend (Port 4000)
-      const res = await fetch("http://localhost:4000/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: text, chatHistory }),
-      });
-
-      if (!res.body) {
-        throw new Error("Không nhận được luồng dữ liệu (ReadableStream) từ server.");
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buffer = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        
-        // Phân tích cú pháp các dòng SSE
-        const parts = buffer.split("\n\n");
-        buffer = parts.pop() || ""; // Giữ lại phần chưa hoàn chỉnh cuối cùng
-
-        for (const part of parts) {
-          if (part.startsWith("data: ")) {
-            const dataStr = part.substring(6).trim();
-            if (!dataStr) continue;
-
-            try {
-              const data = JSON.parse(dataStr);
-              if (data.type === "token") {
-                setMessages((prev) => {
-                  const updated = [...prev];
-                  const idx = updated.length - 1;
-                  if (idx >= 0 && updated[idx].role === "bot") {
-                    const currentBotMsg = { ...updated[idx] };
-                    currentBotMsg.content += data.content;
-                    updated[idx] = currentBotMsg;
-                  }
-                  return updated;
-                });
-              } else if (data.type === "error") {
-                setMessages((prev) => {
-                  const updated = [...prev];
-                  const idx = updated.length - 1;
-                  if (idx >= 0 && updated[idx].role === "bot") {
-                    const currentBotMsg = { ...updated[idx] };
-                    currentBotMsg.content = `Lỗi: ${data.content}`;
-                    updated[idx] = currentBotMsg;
-                  }
-                  return updated;
-                });
-              }
-            } catch (err) {
-              console.error("Lỗi parse JSON chunk:", err, dataStr);
-            }
-          }
-        }
-      }
-    } catch (e: any) {
-      console.error(e);
+    function updateReply(content: string, error = false, signs?: Detection[]) {
+      if (request.current !== controller) return;
       setMessages((prev) => {
         const updated = [...prev];
-        const idx = updated.length - 1;
-        if (idx >= 0 && updated[idx].role === "bot") {
-          const currentBotMsg = { ...updated[idx] };
-          currentBotMsg.content = `Lỗi kết nối tới Server AI: ${e.message || e}`;
-          updated[idx] = currentBotMsg;
-        }
+        const last = updated.length - 1;
+        if (signs) updated[last - 1] = { ...updated[last - 1], signs };
+        updated[last] = { role: "assistant", content: error ? content : updated[last].content + content, error };
         return updated;
       });
-    } finally {
-      setLoading(false);
     }
-  };
 
-
+    try {
+      if (photo) {
+        const signs = await recognizeSigns(photo, controller.signal);
+        updateReply(describeSigns(signs), false, signs);
+      } else {
+        await streamChat(text, messages, controller.signal, updateReply);
+      }
+    } catch (error) {
+      if (controller.signal.aborted) {
+        updateReply("Đã dừng yêu cầu.", true);
+      } else {
+        updateReply(error instanceof Error && !(error instanceof TypeError || error instanceof SyntaxError)
+          ? error.message : "Không kết nối được với máy chủ. Vui lòng thử lại.", true);
+      }
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setLoading(false);
+      }
+    }
+  }
 
   return (
-    <main className="relative flex min-h-screen flex-col items-center justify-between p-4 md:p-10 bg-[#0b0f19] text-gray-100 overflow-hidden font-sans">
-      {/* Glow Effects in Background */}
-      <div className="absolute top-10 left-10 w-72 h-72 rounded-full bg-blue-600/15 blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-10 right-10 w-96 h-96 rounded-full bg-indigo-600/15 blur-[150px] pointer-events-none" />
-      
-      {/* Header Container */}
-      <div className="w-full max-w-4xl flex flex-col items-center text-center z-10 mt-4">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-semibold uppercase tracking-wider mb-4">
-          <span className="flex h-2 w-2 relative">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
-          </span>
-          Self-Reflective RAG Agent
+    <div className={`app ${dark ? "night" : ""} ${started ? "chatting" : ""}`}>
+      <header className="topbar">
+        <div className="brand">
+          <Image src="/road.svg" alt="" width={41} height={41} />
+          <strong>Navi <span>AI</span></strong>
+          <span className="tagline">Trợ lý luật giao thông</span>
         </div>
-        <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight bg-gradient-to-r from-blue-400 via-indigo-400 to-purple-400 bg-clip-text text-transparent mb-2 drop-shadow-sm">
-          Trợ Lý Luật Giao Thông Việt Nam
-        </h1>
-        <p className="text-gray-400 text-sm md:text-base max-w-2xl">
-          Giải đáp trực tuyến các thắc mắc về Luật Giao thông đường bộ số 35/2024/QH15. Hệ thống AI tự động kiểm chứng và trích dẫn điều khoản chính xác.
-        </p>
-      </div>
+        <div className="actions">
+          <button className="new-chat" aria-label="Trò chuyện mới"
+            onClick={() => started || input || photo ? showDialog("reset") : reset()}>
+            <Plus size={19} /><span>Trò chuyện mới</span>
+          </button>
+          <button className="icon" aria-label={dark ? "Chế độ sáng" : "Chế độ tối"}
+            title={dark ? "Chế độ sáng" : "Chế độ tối"} onClick={() => setDark(!dark)}>
+            {dark ? <Sun /> : <Moon />}
+          </button>
+          <button className="icon" aria-label="Hướng dẫn sử dụng" title="Hướng dẫn sử dụng"
+            onClick={() => showDialog("help")}><CircleHelp /></button>
+        </div>
+      </header>
 
-      {/* Main Chat Container */}
-      <div className="w-full max-w-4xl flex-1 flex flex-col mt-8 z-10 bg-white/5 border border-white/10 rounded-2xl backdrop-blur-md shadow-2xl overflow-hidden min-h-[500px]">
-        {/* Messages list */}
-        <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6 max-h-[55vh]">
-          {messages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center text-gray-500 py-16 px-4">
-              <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center border border-white/10 text-3xl mb-4 animate-bounce">
-                🛡️
-              </div>
-              <p className="text-lg font-medium text-gray-300">Chào mừng bạn đến với Trợ lý Luật Giao thông!</p>
-              <p className="text-sm text-gray-400 max-w-md mt-1">
-                Hãy đặt câu hỏi trực tiếp hoặc lựa chọn một trong những câu hỏi gợi ý nhanh dưới đây để bắt đầu.
-              </p>
+      <main>
+        {!started ? (
+          <section className="welcome">
+            <div className="mascot">
+              <Image src="/navi.webp" width={220} height={220} alt="Robot giao thông Navi đang vẫy tay" priority unoptimized />
             </div>
-          ) : (
-            messages.map((msg, idx) => (
-              <div key={idx} className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}>
-                
-                {/* Bubble Wrapper */}
-                <div className={`group relative max-w-[85%] rounded-2xl p-4 shadow-md ${
-                  msg.role === "user" 
-                    ? "bg-indigo-600/80 border border-indigo-500/20 text-white rounded-tr-none" 
-                    : "bg-gray-800/80 border border-gray-700/50 text-gray-100 rounded-tl-none"
-                }`}>
-                  <span className="absolute -top-5 text-[9px] text-gray-500 font-semibold tracking-wider uppercase">
-                    {msg.role === "user" ? "BẠN" : "AI AGENT"}
-                  </span>
-                  
-                  <div className="text-sm md:text-base leading-relaxed whitespace-pre-wrap">
-                    {msg.content}
+            <h1>Xin chào, mình là <span>Navi!</span></h1>
+            <p>Mình có thể giúp bạn tra cứu luật giao thông và nhận diện biển báo.</p>
+          </section>
+        ) : (
+          <div className="thread" role="log" aria-label="Cuộc trò chuyện" ref={thread}
+            onScroll={({ currentTarget: el }) => {
+              autoScroll.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            }}>
+            {messages.map((message, index) => {
+              const pending = loading && index === messages.length - 1;
+              return (
+                <article key={index} className={message.role}>
+                  {message.role === "assistant" && (
+                    <Image src="/navi.webp" width={46} height={46} alt="Navi" unoptimized />
+                  )}
+                  <div className="message">
+                    {message.photo && <SignImage file={message.photo} signs={message.signs} />}
+                    {pending && !message.content ? (
+                      <p className="pending">
+                        {messages.at(-2)?.photo ? "Đang nhận diện biển báo" : "Đang tra cứu điều luật"}
+                        <span>…</span>
+                      </p>
+                    ) : message.role === "assistant" && !message.error ? (
+                      <Answer text={message.content} />
+                    ) : <p className={message.error ? "error" : ""}>{message.content}</p>}
+                    {message.role === "assistant" && !message.error && !pending && <CopyAnswer text={message.content} />}
                   </div>
-                </div>
-
-
-              </div>
-            ))
-          )}
-          {loading && (
-            <div className="flex flex-col items-start space-y-2 animate-pulse">
-              <div className="max-w-[85%] rounded-2xl rounded-tl-none p-4 bg-white/5 border border-white/10 text-gray-400 text-sm flex items-center gap-3">
-                <span className="flex h-3 w-3 relative">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-3 w-3 bg-blue-500"></span>
-                </span>
-                Hệ thống đang suy nghĩ và tra cứu điều luật...
-              </div>
-            </div>
-          )}
-          <div ref={chatEndRef} />
-        </div>
-
-        {/* Quick Prompts Panel */}
-        {messages.length === 0 && (
-          <div className="px-4 md:px-6 py-4 bg-black/20 border-t border-white/5">
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Câu hỏi gợi ý nhanh:</p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {QUICK_PROMPTS.map((prompt, pIdx) => (
-                <button
-                  key={pIdx}
-                  onClick={() => sendMessage(prompt.text)}
-                  className="flex items-center gap-2 p-3 text-left rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 hover:border-white/10 text-xs md:text-sm text-gray-300 hover:text-white transition shadow-sm hover:shadow-md cursor-pointer"
-                >
-                  <span className="text-base flex-shrink-0">{prompt.icon}</span>
-                  <span className="truncate">{prompt.text}</span>
-                </button>
-              ))}
-            </div>
+                </article>
+              );
+            })}
           </div>
         )}
 
-        {/* Input Bar */}
-        <div className="p-4 md:p-6 bg-black/40 border-t border-white/10 flex gap-2 items-center">
-          <input
-            className="flex-1 p-3.5 rounded-xl bg-[#131926] border border-white/10 focus:border-blue-500/80 focus:ring-1 focus:ring-blue-500/80 focus:outline-none text-sm md:text-base text-gray-100 placeholder-gray-500 transition-all shadow-inner"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-            placeholder="Hỏi về Luật Giao thông đường bộ..."
-            disabled={loading}
-          />
-          <button 
-            onClick={() => sendMessage()}
-            disabled={loading || !input.trim()}
-            className={`p-3.5 px-6 rounded-xl font-bold text-sm md:text-base transition-all duration-200 flex items-center justify-center gap-2 ${
-              loading || !input.trim()
-                ? "bg-gray-800 text-gray-500 cursor-not-allowed border border-white/5"
-                : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-lg shadow-indigo-600/20 hover:scale-[1.02] cursor-pointer"
-            }`}
-          >
-            <span>Gửi</span>
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4.5 h-4.5">
-              <path d="M3.105 2.289a.75.75 0 00-.826.95l1.414 4.925A1.5 1.5 0 005.135 9.25h6.115a.75.75 0 010 1.5H5.135a1.5 1.5 0 00-1.442 1.086l-1.414 4.926a.75.75 0 00.826.95 28.896 28.896 0 0015.293-7.154.75.75 0 000-1.115A28.897 28.897 0 003.105 2.289z" />
-            </svg>
-          </button>
+        <div className="workspace">
+          <form className="composer" onSubmit={(e) => { e.preventDefault(); void sendMessage(); }}>
+            {photo ? (
+              <div className="preview">
+                <SignImage file={photo} preview />
+                <div><strong>{photo.name}</strong><p>Gửi ảnh để nhận diện biển báo. Bạn có thể hỏi luật sau đó.</p></div>
+                <button type="button" className="icon" aria-label="Bỏ ảnh" onClick={() => selectPhoto()}><X /></button>
+              </div>
+            ) : (
+              <textarea ref={question} rows={2} value={input} aria-label="Câu hỏi"
+                placeholder={started ? "Hỏi thêm về luật giao thông…" : "Bạn muốn hỏi gì về luật giao thông?"}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void sendMessage();
+                  }
+                }} />
+            )}
+            {photoError && <p className="error" role="alert">{photoError}</p>}
+            <div className="tools">
+              <input type="file" ref={fileInput} hidden accept={IMAGE_TYPES.join(",")}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) selectPhoto(file);
+                  e.target.value = "";
+                }} />
+              <button type="button" className="attach" onClick={() => fileInput.current?.click()} disabled={loading}
+                title="JPEG, PNG hoặc WebP, tối đa 5 MB" aria-label={photo ? "Đổi ảnh biển báo" : "Chọn ảnh biển báo"}>
+                <ImagePlus size={19} /> {photo ? "Đổi ảnh" : "Ảnh biển báo"}
+              </button>
+              {loading ? (
+                <button type="button" className="send" aria-label="Dừng trả lời" title="Dừng trả lời"
+                  onClick={() => request.current?.abort()}><Square size={15} fill="currentColor" /></button>
+              ) : (
+                <button type="submit" className="send" aria-label="Gửi" title="Gửi" disabled={!photo && !input.trim()}>
+                  <ArrowUp size={24} strokeWidth={2.4} />
+                </button>
+              )}
+            </div>
+          </form>
+          {!started && !photo && <Suggestions onAsk={sendMessage} />}
         </div>
-      </div>
+      </main>
+      <footer><ShieldCheck size={16} /> Thông tin chỉ mang tính tham khảo. Hãy kiểm tra văn bản pháp luật hiện hành.</footer>
 
-      {/* Footer Info */}
-      <div className="w-full max-w-4xl text-center z-10 mt-6 text-[10px] md:text-xs text-gray-600">
-        Dự án xây dựng bằng Next.js, Nest.js & LangGraph Self-RAG. Dữ liệu trích xuất trực tiếp từ file tài liệu của bạn.
-      </div>
-    </main>
+      <dialog ref={modal} aria-labelledby="dialog-title">
+        <button type="button" className="icon close" aria-label="Đóng" onClick={() => modal.current?.close()}><X /></button>
+        {dialog === "help" ? (
+          <>
+            <h2 id="dialog-title">Trò chuyện cùng Navi</h2>
+            <h3>Tra cứu luật</h3>
+            <p>Nhập câu hỏi hoặc chọn một gợi ý để gửi ngay. Nêu rõ loại xe và tình huống để Navi tìm đúng điều khoản. Nhấn Shift + Enter để xuống dòng.</p>
+            <h3>Nhận diện biển báo</h3>
+            <p>Chọn “Ảnh biển báo” rồi gửi một ảnh tĩnh JPEG, PNG hoặc WebP tối đa 5 MB và 16 triệu điểm ảnh. Navi chỉ nhận diện loại biển. Hãy kiểm tra trực tiếp các con số trên biển.</p>
+            <h3>Lịch sử trò chuyện</h3>
+            <p>Tin nhắn chỉ được giữ trên giao diện đến khi bạn tải lại trang hoặc bắt đầu cuộc trò chuyện mới.</p>
+          </>
+        ) : (
+          <>
+            <h2 id="dialog-title">Trò chuyện mới?</h2>
+            <p>Tin nhắn, ảnh và nội dung đang soạn trong cuộc trò chuyện này sẽ bị xóa.</p>
+            <div className="confirm">
+              <button onClick={() => modal.current?.close()}>Hủy</button>
+              <button onClick={reset}>Bắt đầu mới</button>
+            </div>
+          </>
+        )}
+      </dialog>
+    </div>
   );
 }
