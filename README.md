@@ -1,97 +1,127 @@
-# Traffic Law Chatbot
+<p align="center">
+  <img src="frontend/public/navi.webp" width="128" alt="Robot giao thông Navi">
+</p>
 
-Traffic Law Chatbot is an AI-powered application designed to query and answer questions about **Vietnamese Road Traffic Laws** using **Retrieval-Augmented Generation (RAG)** technology. The system automatically retrieves and ranks relevant information from official legal documents before generating detailed and accurate responses for users.
+# Navi AI · Trợ lý luật giao thông Việt Nam
 
-## 🎯 Key Features
+**[Mở Navi AI để dùng thử ngay](https://navi-traffic-law.vercel.app/)** · [Cài đặt trên máy](#cai-dat)
 
-- **Traffic sign recognition**: Select **Ảnh biển báo**, preview a photo, and press **Gửi**. The chat shows detected signs with Vietnamese names, dataset labels, confidence scores, and numbered boxes for multiple signs.
-- **Legal search** uses a local TF-IDF index over Vietnamese legal excerpts, including source and article references.
-- **Chat** uses [GPT-OSS 120B on Groq](https://console.groq.com/docs/model/openai/gpt-oss-120b) for query rewriting and streamed responses.
-- **Modern Interface**: Smooth real-time chat experience (streaming responses) provided by a complete web application built with a NestJS backend and Next.js frontend.
+Navi trả lời câu hỏi về giao thông đường bộ Việt Nam bằng tiếng Việt, kèm nguồn để bạn đối chiếu. Bạn cũng có thể gửi ảnh để nhận diện một hoặc nhiều biển báo.
 
-## 🚀 Quick Start
+## Dùng thử trên trình duyệt
 
-### Prerequisites
-- Python 3.10+
-- Node.js 22 or 24
-- npm or yarn
+Bản trực tuyến không yêu cầu cài đặt, đăng nhập hay nhập khóa API.
 
-### Installation and Running
+1. Mở **[navi-traffic-law.vercel.app](https://navi-traffic-law.vercel.app/)**.
+2. **Hỏi luật** bằng cách chọn một câu gợi ý hoặc nhập “Đi xe máy vượt đèn đỏ bị phạt bao nhiêu?” rồi nhấn **Enter**. Hỏi tiếp “Còn ô tô thì sao?” để thử khả năng theo dõi ngữ cảnh.
+3. **Nhận diện biển báo** bằng cách chọn **Ảnh biển báo**, kiểm tra ảnh xem trước rồi nhấn **Gửi**. Dùng ảnh tĩnh JPEG, PNG hoặc WebP, tối đa 5 MiB và 16 triệu điểm ảnh. Nếu muốn hỏi về biển vừa nhận diện, hãy gửi câu hỏi ở lượt tiếp theo.
 
-#### 1. Prepare Python Environment & Start the AI Service
+Lần đầu mở sau một thời gian không sử dụng, máy chủ có thể cần thời gian khởi động. Nếu phải chờ lâu, hãy [kiểm tra trạng thái API](https://navi-traffic-law-api.onrender.com/chat/health) rồi thử lại khi thấy `{"status":"ok"}`.
 
-```bash
-cd D:\Traffic-law-chatbot
+> **Lưu ý** — Navi có thể trả lời sai hoặc thiếu thông tin. Hãy đối chiếu với văn bản đang có hiệu lực. Mô hình nhận diện loại biển và không đọc các con số trên biển như tốc độ, tải trọng hoặc chiều cao.
+
+<a id="cai-dat"></a>
+
+## Cài đặt trên máy
+
+Cần [Git](https://git-scm.com/downloads), [Python](https://www.python.org/downloads/) 3.10 trở lên (khuyến nghị 3.11) và [Node.js](https://nodejs.org/en/download) 22 hoặc 24 kèm npm. Các lệnh bên dưới chạy từ thư mục gốc của dự án.
+
+### 1. Tải mã nguồn
+
+```sh
+git clone https://github.com/phucthanh-github/Traffic-law-chatbot.git
+cd Traffic-law-chatbot
+```
+
+Bạn cũng có thể [tải bản ZIP](https://github.com/phucthanh-github/Traffic-law-chatbot/archive/refs/heads/main.zip), giải nén rồi mở terminal trong thư mục chứa `api.py`. Dữ liệu luật và mô hình nhận diện đã đi kèm dự án.
+
+### 2. Cài thư viện
+
+**Windows (PowerShell)**
+
+```powershell
 python -m venv venv
-.\venv\Scripts\Activate.ps1  # Windows PowerShell
-pip install -r requirements.txt
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Create a `.env` file in the root directory:
-```env
-GROQ_API_KEY=your_groq_api_key_here
+**macOS hoặc Linux**
+
+```sh
+python3 -m venv venv
+./venv/bin/python -m pip install -r requirements.txt
 ```
 
-Start the FastAPI AI Service:
-```bash
-python api.py
+**Trên cả ba hệ điều hành**, cài thư viện cho hai ứng dụng Node.js. Mỗi ứng dụng có tệp `package-lock.json` riêng.
+
+```sh
+npm --prefix backend ci
+npm --prefix frontend ci
 ```
-The service will run at `http://localhost:8000`. Keep the key in the server environment or the project root `.env`. Restart FastAPI after changing the key. Image recognition runs locally and works without a Groq key.
 
-#### 2. Start the Backend (NestJS)
+### 3. Cấu hình hỏi đáp
 
-```bash
-cd D:\Traffic-law-chatbot\backend
-npm install
-npm run start:dev
+Nếu chỉ muốn nhận diện biển báo, bạn có thể bỏ qua bước này. Để hỏi luật, hãy [tạo khóa trên Groq Console](https://console.groq.com/keys), tạo tệp `.env` cạnh `api.py` và thay giá trị mẫu bằng khóa của bạn.
+
+```dotenv
+GROQ_API_KEY=thay_bang_khoa_cua_ban
 ```
-The backend gateway will run at `http://localhost:4000`.
-If port 8000 is occupied, run `$env:AI_PORT = "18000"` in both the Python and NestJS PowerShell sessions before starting them.
 
-#### 3. Start the Frontend (Next.js)
+Giữ khóa trong `.env` ở thư mục gốc. Không đưa khóa vào frontend, mã nguồn hoặc Git. Khi đổi khóa, hãy khởi động lại FastAPI.
 
-```bash
-cd D:\Traffic-law-chatbot\frontend
-npm install
-npm run dev
+Khi chạy trên máy, tính năng hỏi đáp vẫn cần Internet. Máy chủ gửi câu hỏi, tối đa bốn tin nhắn văn bản gần nhất và các đoạn luật liên quan đến Groq. Ảnh được xử lý trên máy chạy FastAPI. Phần mô tả kết quả nhận diện có thể xuất hiện trong lịch sử văn bản ở lượt hỏi sau.
+
+### 4. Khởi động ba dịch vụ
+
+Mở **ba cửa sổ terminal** trong thư mục chứa `api.py`. Ở cửa sổ 1, chọn lệnh FastAPI phù hợp với hệ điều hành. Giữ cả ba cửa sổ mở trong lúc sử dụng.
+
+| Cửa sổ | Lệnh | Địa chỉ mặc định |
+| --- | --- | --- |
+| 1 · FastAPI trên Windows | `.\venv\Scripts\python.exe api.py` | `http://localhost:8000` |
+| 1 · FastAPI trên macOS/Linux | `./venv/bin/python api.py` | `http://localhost:8000` |
+| 2 · NestJS | `npm --prefix backend run start:dev` | `http://localhost:4000` |
+| 3 · Next.js | `npm --prefix frontend run dev` | [http://localhost:3000](http://localhost:3000) |
+
+Khi [API trên máy](http://localhost:4000/chat/health) trả về `{"status":"ok"}`, mở **[http://localhost:3000](http://localhost:3000)** để sử dụng. Nếu Next.js chọn cổng khác, dùng địa chỉ hiển thị trong cửa sổ 3.
+
+Nhấn **Ctrl+C** trong từng cửa sổ để dừng. Những lần sau, chỉ cần lặp lại bước 4 nếu các thư viện không thay đổi.
+
+### Xử lý sự cố
+
+| Hiện tượng | Cách xử lý |
+| --- | --- |
+| Cổng 8000 đang được sử dụng | Trước khi khởi động, đặt `$env:AI_PORT = "18000"` trong cả cửa sổ 1 và 2 trên PowerShell. Trên macOS/Linux, dùng `export AI_PORT=18000` trong cả hai cửa sổ. |
+| Cổng 4000 đang được sử dụng | Đặt `PORT` của NestJS thành `4001` trong cửa sổ 2. Tạo `frontend/.env.local` với dòng `NEXT_PUBLIC_API_URL=http://localhost:4001`, rồi khởi động lại NestJS và Next.js. |
+| API trả về `ok` nhưng chat báo thiếu khóa | Kiểm tra tên tệp `.env`, biến `GROQ_API_KEY` và kết nối Internet. Kiểm tra trạng thái API chỉ xác nhận NestJS kết nối được với FastAPI. |
+| Gửi ảnh lần đầu chậm hoặc báo lỗi | Mô hình được nạp khi nhận ảnh đầu tiên. Kiểm tra định dạng, kích thước ảnh và tệp `yolov26-traffic-sign/yolov26-traffic-sign` trong bản tải về. |
+
+## Tài liệu cho người phát triển
+
+<details>
+<summary>Kiến trúc, dữ liệu và giới hạn nhận diện</summary>
+
+- **Hỏi đáp** đi từ Next.js qua NestJS đến FastAPI bằng `POST /chat`. [GPT-OSS 120B trên Groq](https://console.groq.com/docs/model/openai/gpt-oss-120b) viết lại câu hỏi để tra cứu và trả lời theo luồng SSE.
+- **Tra cứu** dùng TF-IDF trên văn bản đọc từ `chroma_db_pdf_v4/chroma.sqlite3` ở chế độ chỉ đọc. Nếu không lấy được văn bản, hệ thống tách nội dung từ ba tệp PDF trong thư mục gốc. Chỉ mục nằm trong RAM. Mỗi truy vấn chọn tối đa bốn đoạn khớp và bổ sung đoạn liền trước cùng điều nếu có.
+- **Nhận diện** nhận dữ liệu nhị phân của một ảnh qua `POST /chat/signs` với `Content-Type` tương ứng. Mỗi phần tử `detections` có `label`, `name` (có thể là `null`), `confidence` và `box` chuẩn hóa theo thứ tự trái, trên, phải, dưới. Mảng rỗng nghĩa là không có kết quả đạt ngưỡng 0,50.
+- **Mô hình** YOLO26 có 56 nhãn. Chế độ PyTorch ưu tiên `yolov26-traffic-sign/best.pt` từ nguồn tin cậy, sau đó tìm tệp TAR không đuôi cùng tên thư mục.
+- **Nhãn** thuộc bộ dữ liệu. Mô tả tham khảo [QCVN 41:2024/BGTVT, phụ lục B–F](https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/11/51-bgtvt-kem.pdf). Nhóm `R-4xx` được diễn giải theo nhóm `I.4xx`, riêng `R-434` giữ tên chung. `P-245a` chưa được xác minh và khác `W-245a`.
+
+</details>
+
+<details>
+<summary>Kiểm thử và triển khai</summary>
+
+Từ thư mục gốc, chạy kiểm thử Python bằng môi trường ảo đã tạo. Thay `.\venv\Scripts\python.exe` bằng `./venv/bin/python` trên macOS hoặc Linux. Kiểm thử chat giả lập Groq, còn kiểm thử ảnh dùng mô hình thật.
+
+```powershell
+.\venv\Scripts\python.exe -m unittest -v test_chat test_traffic_signs
+npm --prefix backend test -- --runInBand
+npm --prefix backend run test:e2e -- --runInBand
+npm --prefix frontend run lint
+npm --prefix frontend run build
 ```
-The user interface will run at `http://localhost:3000`.
 
-## Deploy Navi AI
+- **Vercel** dựng ứng dụng Next.js từ `frontend/`. Đặt `NEXT_PUBLIC_API_URL` bằng địa chỉ HTTPS của dịch vụ Render, bỏ phần `/chat`. Dựng lại frontend khi đổi địa chỉ.
+- **Render** dùng `Dockerfile.render` ở thư mục gốc cho một dịch vụ web chạy NestJS và FastAPI. Đặt `GROQ_API_KEY` trong môi trường máy chủ và `FRONTEND_ORIGIN` bằng địa chỉ HTTPS của frontend, bỏ dấu `/` cuối. NestJS lắng nghe trên `PORT` và gọi FastAPI nội bộ. Đường dẫn kiểm tra trạng thái là `/chat/health`.
+- **ONNX** chạy trên CPU với `SIGN_RUNTIME=onnx` và `onnxruntime==1.23.2`. Khi thay trọng số, xuất lại `yolov26-traffic-sign/best.onnx` bằng Ultralytics với `format=onnx imgsz=1024 dynamic=True opset=17 simplify=False` rồi chạy lại kiểm thử ảnh.
 
-- Render uses a single Docker web service built from `Dockerfile.render` at the repository root. Set `GROQ_API_KEY` as a server secret and `FRONTEND_ORIGIN` to the exact HTTPS origin of the frontend. NestJS listens on `PORT` and calls FastAPI over loopback. Use `/chat/health` as the health check.
-- Vercel builds the Next.js app in `frontend/`. Set `NEXT_PUBLIC_API_URL` to the HTTPS origin of the Render service without `/chat`, then deploy. Only the public URL belongs in the browser bundle.
-- The Render image uses ONNX Runtime on CPU instead of PyTorch. If replacing the supplied model, export `best.pt` with Ultralytics using `format=onnx imgsz=1024 dynamic=True opset=17 simplify=False`. Test the export with `onnxruntime==1.23.2` installed and `SIGN_RUNTIME=onnx` set before running the Python tests.
-
-## Traffic sign photos
-
-- Keep the supplied TAR at `yolov26-traffic-sign/yolov26-traffic-sign` or put a trusted `best.pt` in that folder. The standalone weights take precedence. FastAPI loads the model on the first photo and reuses it for subsequent requests. Include one of these files when deploying.
-- The browser sends one still JPEG, PNG or WebP as the binary body of `POST /chat/signs` through NestJS. Set the matching image Content-Type. Limits are 5 MiB and 16 million pixels. The response contains `detections` with a label, nullable name, confidence and normalized [left, top, right, bottom] box for each match. An empty array means no detection passed the 0.50 threshold.
-- Photo messages identify signs only. Ask about laws in a subsequent text message. Only the textual chat history is sent to the language model. No OCR is performed on speed, weight or height limits.
-- The checkpoint has 56 labels. Descriptions use [QCVN 41:2024/BGTVT, appendices B–F](https://datafiles.chinhphu.vn/cpp/files/vbpq/2024/11/51-bgtvt-kem.pdf) as a reference. Labels are dataset identifiers. The R-4xx labels are interpreted as corresponding I.4xx signs. R-434 is kept generic. P-245a has no verified mapping and is distinct from W-245a. Check these assumptions against the training annotations before relying on results.
-- Run `python -m unittest -v test_traffic_signs` from the project root with the checkpoint present. In `backend`, run `npm test -- --runInBand` and `npm run test:e2e -- --runInBand`.
-
-## 📚 Tech Stack
-
-### AI Service (Python)
-- **FastAPI**: Provides high-performance, real-time chat streaming endpoints.
-- **Groq Python SDK** calls `openai/gpt-oss-120b` from the server.
-- **scikit-learn** ranks text locally using word and word-pair TF-IDF scores.
-- **Ultralytics** runs the supplied YOLO26 traffic sign detector.
-
-### Backend Gateway (Node.js)
-- **NestJS**: Manages API gateway routing and forwards data streams from the FastAPI AI service to the Next.js frontend.
-
-### Frontend (Next.js)
-- **Next.js & React**: Powers the interactive web chat interface, rendering streamed responses in real time using Server-Sent Events (SSE).
-- **Tailwind CSS**: Modern UI layout with premium dark mode styling.
-
-## 🔄 RAG Workflow
-
-1. **Question Input**: The user sends a question from the Next.js frontend.
-2. FastAPI sends the question and up to four recent text messages to Groq to create a standalone search query.
-3. On first use, the service reads the text from the bundled Chroma SQLite snapshot in read-only mode. If unavailable, it splits the local PDFs into passages. The search index stays in memory. The existing embedding vectors are unused.
-4. Local search selects up to four matching excerpts and includes the preceding excerpt from the same article when available.
-5. Groq receives the selected passages, recent text history and question, then streams the answer over the existing chat endpoint.
-
-Run `python -m unittest -v test_chat test_traffic_signs` to test the chat integration with a mocked Groq client and the image endpoint with the real checkpoint.
+</details>
